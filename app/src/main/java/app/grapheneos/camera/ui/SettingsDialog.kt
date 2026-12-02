@@ -396,6 +396,20 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             true
         }
 
+        val extendedZoomSwitch: MaterialSwitch = binding.extendedZoomSwitch
+        extendedZoomSwitch.isChecked = camConfig.extendedZoomPref
+        extendedZoomSwitch.setOnClickListener {
+            camConfig.extendedZoomPref = extendedZoomSwitch.isChecked
+            if (camConfig.cameraProvider != null) {
+                camConfig.startCamera(true)
+            }
+        }
+        binding.extendedZoomSwitchContainer.setOnTouchListener { _, event ->
+            event.setLocation(0f, 0f)
+            extendedZoomSwitch.dispatchTouchEvent(event)
+            true
+        }
+
         enableEISToggle = binding.enableEisSwitch
         enableEISToggle.setOnCheckedChangeListener { _, isChecked ->
             camConfig.enableEIS = isChecked

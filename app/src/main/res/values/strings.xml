@@ -55,6 +55,8 @@
     <string name="video_quality">Video Quality</string>
     <string name="video_frame_rate">Frame rate</string>
     <string name="video_frame_rate_auto">Auto</string>
+    <string name="extended_zoom">Extended digital zoom (100x)</string>
+    <string name="extended_zoom_unavailable">Extended zoom is not supported here, turned off</string>
     <string name="optimize_for">Optimize for</string>
     <string name="quality">Quality</string>
     <string name="latency">Latency</string>

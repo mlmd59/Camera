@@ -101,10 +101,19 @@ class ZoomBar : AppCompatSeekBar {
             linearZoom = zoomState.linearZoom
         }
 
+        if (camConfig.softZoomActive && zoomState != null) {
+            zoomRatio = camConfig.totalZoom()
+            linearZoom = camConfig.zoomRatioToFraction(zoomRatio)
+        }
+
         progress = (linearZoom * 100).roundToInt()
 
         val textView: TextView = thumbView.findViewById(R.id.progress) as TextView
-        val text = String.format("%.1fx", zoomRatio)
+        val text = if (zoomRatio >= 10f) {
+            String.format("%.0fx", zoomRatio)
+        } else {
+            String.format("%.1fx", zoomRatio)
+        }
 
         textView.text = text
 
@@ -147,7 +156,11 @@ class ZoomBar : AppCompatSeekBar {
                 if (progress < 1) progress = 1
                 if (progress > 100) progress = 100
 
-                camConfig.camera?.cameraControl?.setLinearZoom(progress / 100f)
+                if (camConfig.softZoomActive) {
+                    camConfig.setTotalZoom(camConfig.zoomFractionToRatio(progress / 100f))
+                } else {
+                    camConfig.camera?.cameraControl?.setLinearZoom(progress / 100f)
+                }
 
             }
             MotionEvent.ACTION_CANCEL -> {

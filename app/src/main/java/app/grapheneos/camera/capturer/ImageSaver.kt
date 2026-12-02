@@ -68,6 +68,8 @@ class ImageSaver(
     val removeExifAfterCapture: Boolean,
     @Px val targetThumbnailWidth: Int,
     @Px val targetThumbnailHeight: Int,
+    // extra digital zoom (SoftZoomEffect) to apply by cropping the center of the photo
+    val extraZoom: Float = 1f,
 ) : ImageCapture.OnImageCapturedCallback()
 {
     val captureTime = Date()
@@ -99,7 +101,17 @@ class ImageSaver(
     @Throws(ImageUtil.CodecFailedException::class)
     private fun extractJpegBytes(image: ImageProxy) {
         try {
-            cropRect = if (ImageUtil.shouldCropImage(image)) image.cropRect else null
+            var rect = if (ImageUtil.shouldCropImage(image)) image.cropRect else null
+            if (extraZoom > 1.01f) {
+                val base = rect ?: Rect(0, 0, image.width, image.height)
+                // even sizes and offsets, as required by the YUV and JPEG cropping
+                val w = ((base.width() / extraZoom).toInt() and 1.inv()).coerceAtLeast(16)
+                val h = ((base.height() / extraZoom).toInt() and 1.inv()).coerceAtLeast(16)
+                val l = (base.centerX() - w / 2) and 1.inv()
+                val t = (base.centerY() - h / 2) and 1.inv()
+                rect = Rect(l, t, l + w, t + h)
+            }
+            cropRect = rect
             val imageFormat = image.format
 
             origJpegBytes = if (imageFormat == ImageFormat.JPEG) {

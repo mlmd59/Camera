@@ -27,6 +27,7 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -72,6 +73,9 @@ import com.google.zxing.BarcodeFormat
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.pow
 
 // note that enum constant name is used as a name of a SharedPreferences instance
 enum class CameraMode(val extensionMode: Int, val uiName: Int) {
@@ -108,6 +112,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val FOCUS_TIMEOUT = "focus_timeout"
             const val VIDEO_QUALITY = "video_quality"
             const val VIDEO_FRAME_RATE = "video_frame_rate"
+            const val EXTENDED_ZOOM = "extended_zoom"
             const val ASPECT_RATIO = "aspect_ratio"
             const val INCLUDE_AUDIO = "include_audio"
             const val ENABLE_EIS = "enable_eis"
@@ -189,6 +194,9 @@ class CamConfig(private val mActivity: MainActivity) {
 
     companion object {
         private const val TAG = "CamConfig"
+
+        // Highest total zoom offered when the extended digital zoom is on
+        const val SOFT_ZOOM_MAX = 100f
 
         private const val PREVIEW_SNAP_DURATION = 200L
         private const val PREVIEW_SL_OVERLAY_DUR = 200L
@@ -461,6 +469,69 @@ class CamConfig(private val mActivity: MainActivity) {
         set(value) {
             modePref.edit { putInt(videoFrameRateKey, value) }
         }
+
+    // ---- Extended (software) digital zoom, see SoftZoomEffect ----
+
+    var extendedZoomPref: Boolean
+        get() = commonPref.getBoolean(SettingValues.Key.EXTENDED_ZOOM, true)
+        set(value) {
+            commonPref.edit { putBoolean(SettingValues.Key.EXTENDED_ZOOM, value) }
+        }
+
+    // True while the current bind uses the zoom effect.
+    var softZoomActive = false
+
+    // Set when binding with the effect failed, so that the plain camera is used from then on.
+    private var softZoomUnsupported = false
+
+    // Zoom applied by the effect on top of the hardware zoom (1 = none).
+    var softZoom = 1f
+        private set
+
+    private var softZoomProcessor: SoftZoomProcessor? = null
+
+    private val maxTotalZoom: Float
+        get() = max(zoomState?.maxZoomRatio ?: 1f, SOFT_ZOOM_MAX)
+
+    // Hardware zoom times the effect's zoom: what the user sees as "10x".
+    fun totalZoom(): Float = (zoomState?.zoomRatio ?: 1f) * softZoom
+
+    fun setTotalZoom(requested: Float) {
+        val zs = zoomState ?: return
+        val control = camera?.cameraControl ?: return
+        val hwMax = zs.maxZoomRatio
+        val limit = if (softZoomActive) maxTotalZoom else hwMax
+        val total = requested.coerceIn(zs.minZoomRatio, limit)
+
+        val oldSoft = softZoom
+        if (total <= hwMax) {
+            softZoom = 1f
+            control.setZoomRatio(total)
+        } else {
+            softZoom = total / hwMax
+            control.setZoomRatio(hwMax)
+        }
+        softZoomProcessor?.zoom = softZoom
+
+        // The hardware zoom state only notifies when it changed
+        if (softZoom != oldSoft) {
+            mActivity.zoomBar.updateThumb()
+        }
+    }
+
+    // The zoom bar maps its 0..1 position to the zoom ratio logarithmically, since it spans
+    // 0.6x to 100x.
+    fun zoomFractionToRatio(fraction: Float): Float {
+        val min = zoomState?.minZoomRatio ?: 1f
+        return min * (maxTotalZoom / min).pow(fraction)
+    }
+
+    fun zoomRatioToFraction(ratio: Float): Float {
+        val min = zoomState?.minZoomRatio ?: 1f
+        val top = maxTotalZoom
+        if (top <= min) return 0f
+        return (ln(ratio.coerceIn(min, top) / min) / ln(top / min)).coerceIn(0f, 1f)
+    }
 
     private val videoFrameRateKey: String
         get() {
@@ -1626,6 +1697,11 @@ class CamConfig(private val mActivity: MainActivity) {
         // Unbind/close all other camera(s) [if any]
         cameraProvider?.unbindAll()
 
+        softZoomProcessor?.releaseLater()
+        softZoomProcessor = null
+        softZoom = 1f
+        softZoomActive = false
+
         if (replacePreviewSurface) {
             replacePreviewSurface = false
             // PreviewView keeps its SurfaceView, and its surface, for a same-size rebind, and
@@ -1932,9 +2008,27 @@ class CamConfig(private val mActivity: MainActivity) {
             }
         }
 
+        // The zoom effect is skipped for the QR scanner and for vendor extension modes
+        val softZoomEffect = if (
+            extendedZoomPref && !softZoomUnsupported && !isQRMode && appliedExtension == null
+        ) {
+            val targets = if (isVideoMode) {
+                CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE
+            } else {
+                CameraEffect.PREVIEW
+            }
+            SoftZoomEffect(targets).also {
+                softZoomProcessor = it.processor
+                softZoomActive = true
+            }
+        } else {
+            null
+        }
+
         try {
             val sessionConfig = SessionConfig(
                 useCases = useCasesList,
+                effects = listOfNotNull(softZoomEffect),
                 frameRateRange = targetFrameRateRange,
                 preferredFeatureGroup = preferredFeatures
             )
@@ -1958,6 +2052,15 @@ class CamConfig(private val mActivity: MainActivity) {
             // pre-flight probe in isExtensionUsable() passed. When one was applied, record the
             // failure so the mode stops being offered, rather than letting the exception kill the
             // process or -- equally bad -- retrying the same doomed bind on every resume.
+            if (softZoomEffect != null) {
+                Log.e(TAG, "Failed to bind with the zoom effect; retrying without it", exception)
+                softZoomUnsupported = true
+                softZoomActive = false
+                mActivity.showMessage(mActivity.getString(R.string.extended_zoom_unavailable))
+                startCamera(true)
+                return
+            }
+
             val key = appliedExtension
             if (key == null) {
                 // No extension in play: an IllegalArgumentException is a plain unsupported

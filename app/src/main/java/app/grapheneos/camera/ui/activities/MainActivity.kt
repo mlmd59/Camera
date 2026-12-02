@@ -1433,6 +1433,10 @@ open class MainActivity : AppCompatActivity(),
     override fun onScale(detector: ScaleGestureDetector): Boolean {
         isZooming = true
         val zoomState = camConfig.zoomState
+        if (camConfig.softZoomActive) {
+            camConfig.setTotalZoom(camConfig.totalZoom() * detector.scaleFactor)
+            return true
+        }
         var scale = 1f
         if (zoomState != null) {
             scale = zoomState.zoomRatio * detector.scaleFactor

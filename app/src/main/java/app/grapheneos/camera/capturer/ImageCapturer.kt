@@ -108,6 +108,7 @@ class ImageCapturer(val mActivity: MainActivity) {
             camConfig.removeExifAfterCapture,
             targetThumbnailWidth = preview.width,
             targetThumbnailHeight = preview.height,
+            extraZoom = camConfig.softZoom,
         )
 
         currentImageSaver = imageSaver

@@ -13,6 +13,15 @@ class CameraControl(private val camConfig: CamConfig) {
 
     private fun zoomByRatio(zoomValue: Float) {
         val zoomState = zoomState() ?: return
+
+        if (camConfig.softZoomActive) {
+            // 1x steps are tiny at 50x, so step by a factor
+            val current = camConfig.totalZoom()
+            val next = if (zoomValue > 0) current * 1.25f else current / 1.25f
+            camConfig.setTotalZoom(if (current < 1f && next > 1f) 1f else next)
+            return
+        }
+
         val currentZoomRatio = zoomState.zoomRatio
         val newZoomRatio = currentZoomRatio + zoomValue
 
