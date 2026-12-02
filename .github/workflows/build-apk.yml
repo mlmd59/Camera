@@ -18,7 +18,11 @@ jobs:
           java-version: 21
           cache: gradle
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Report errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong|Execution failed|not found|Could not" -A1 build.log | head -40 | while IFS= read -r l; do echo "::error::${l:0:400}"; done
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
