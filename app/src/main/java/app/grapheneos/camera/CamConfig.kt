@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -106,6 +107,7 @@ class CamConfig(private val mActivity: MainActivity) {
             const val EMPHASIS_ON_QUALITY = "emphasis_on_quality"
             const val FOCUS_TIMEOUT = "focus_timeout"
             const val VIDEO_QUALITY = "video_quality"
+            const val VIDEO_FRAME_RATE = "video_frame_rate"
             const val ASPECT_RATIO = "aspect_ratio"
             const val INCLUDE_AUDIO = "include_audio"
             const val ENABLE_EIS = "enable_eis"
@@ -252,6 +254,7 @@ class CamConfig(private val mActivity: MainActivity) {
     private data class SnapshotProbeKey(
         val lensFacing: Int,
         val videoQuality: Quality,
+        val videoFrameRate: Int,
         val usesFeatureGroup: Boolean,
         val captureMode: Int,
         val selectHighestResolution: Boolean,
@@ -449,6 +452,20 @@ class CamConfig(private val mActivity: MainActivity) {
             }
 
             field = value
+        }
+
+    // Target video frame rate, 0 = automatic. Stored per lens, like the quality. Only a request:
+    // CameraX/the camera pick the closest rate they can actually run at the chosen quality.
+    var videoFrameRate: Int
+        get() = modePref.getInt(videoFrameRateKey, 0)
+        set(value) {
+            modePref.edit { putInt(videoFrameRateKey, value) }
+        }
+
+    private val videoFrameRateKey: String
+        get() {
+            val pf = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"
+            return "${SettingValues.Key.VIDEO_FRAME_RATE}_$pf"
         }
 
     private val videoQualityKey: String
@@ -835,6 +852,7 @@ class CamConfig(private val mActivity: MainActivity) {
 
             if (isVideoMode) {
                 mActivity.settingsDialog.reloadQualities()
+                mActivity.settingsDialog.reloadFrameRates()
             }
 
             if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
@@ -1842,10 +1860,19 @@ class CamConfig(private val mActivity: MainActivity) {
         // Asking costs 80-140 ms, because the camera service resolves the whole feature group to
         // answer it, so the verdict is cached (snapshotDropReason) and every entry into video mode
         // after the first is free.
+        // Only video mode asks for a fixed frame rate; photo and QR modes keep the camera's default.
+        val targetFrameRateRange: Range<Int> =
+            if (isVideoMode && videoFrameRate > 0) {
+                Range(videoFrameRate, videoFrameRate)
+            } else {
+                Range(0, 0) // "unspecified"
+            }
+
         val snapshotUseCase = imageCapture
         if (isVideoMode && snapshotUseCase != null) {
             val probeKey = SnapshotProbeKey(
-                lensFacing, videoQuality, usesFeatureGroup, captureMode, selectHighestResolution
+                lensFacing, videoQuality, videoFrameRate, usesFeatureGroup, captureMode,
+                selectHighestResolution
             )
 
             if (!snapshotDropReason.containsKey(probeKey)) {
@@ -1861,7 +1888,11 @@ class CamConfig(private val mActivity: MainActivity) {
 
                 fun isSupported(useCases: List<UseCase>, features: Set<GroupableFeature>) =
                     cameraInfo?.isSessionConfigSupported(
-                        SessionConfig(useCases = useCases, requiredFeatureGroup = features)
+                        SessionConfig(
+                            useCases = useCases,
+                            frameRateRange = targetFrameRateRange,
+                            requiredFeatureGroup = features
+                        )
                     ) == true
 
                 // When a quality feature is about to be requested, the probe has to require that
@@ -1904,6 +1935,7 @@ class CamConfig(private val mActivity: MainActivity) {
         try {
             val sessionConfig = SessionConfig(
                 useCases = useCasesList,
+                frameRateRange = targetFrameRateRange,
                 preferredFeatureGroup = preferredFeatures
             )
 

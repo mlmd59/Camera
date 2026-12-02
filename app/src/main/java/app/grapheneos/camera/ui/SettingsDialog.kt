@@ -66,6 +66,10 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
     private var gridToggle: ImageView
     var videoQualitySpinner: Spinner
     private lateinit var vQAdapter: ArrayAdapter<String>
+    var videoFrameRateSpinner: Spinner
+    private lateinit var vFpsAdapter: ArrayAdapter<String>
+    private var videoFrameRateSetting: View
+    private var fpsChoices: List<Int> = listOf(0)
     private var focusTimeoutSpinner: Spinner
     private var timerSpinner: Spinner
 
@@ -245,6 +249,25 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
                 override fun onNothingSelected(p0: AdapterView<*>?) {}
             }
 
+        videoFrameRateSpinner = binding.videoFrameRateSpinner
+
+        videoFrameRateSpinner.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    p0: AdapterView<*>?,
+                    p1: View?,
+                    position: Int,
+                    p3: Long
+                ) {
+                    val fps = fpsChoices.getOrNull(position) ?: return
+                    if (fps == camConfig.videoFrameRate) return
+                    camConfig.videoFrameRate = fps
+                    camConfig.startCamera(true)
+                }
+
+                override fun onNothingSelected(p0: AdapterView<*>?) {}
+            }
+
         if (mActivity.requiresVideoModeOnly) {
             binding.waitForFocusLockSetting.visibility = View.GONE
         }
@@ -327,6 +350,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         enableEISSetting = binding.enableEisSetting
         selfIlluminationSetting = binding.selfIlluminationSetting
         videoQualitySetting = binding.videoQualitySetting
+        videoFrameRateSetting = binding.videoFrameRateSetting
         timerSetting = binding.timerSetting
 
         includeAudioToggle = binding.includeAudioSwitch
@@ -497,6 +521,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         if (camConfig.isVideoMode) {
             includeAudioSetting.visibility = View.VISIBLE
             videoQualitySetting.visibility = View.VISIBLE
+            videoFrameRateSetting.visibility = View.VISIBLE
             enableEISSetting.visibility = if (camConfig.canApplyVideoStabilization()) {
                 View.VISIBLE
             } else {
@@ -506,6 +531,7 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
             includeAudioSetting.visibility = View.GONE
             enableEISSetting.visibility = View.GONE
             videoQualitySetting.visibility = View.GONE
+            videoFrameRateSetting.visibility = View.GONE
         }
 
         selfIlluminationSetting.visibility =
@@ -894,5 +920,31 @@ class SettingsDialog(val mActivity: MainActivity, themedContext: Context) :
         if (camConfig.videoQuality != Quality.HIGHEST) {
             videoQualitySpinner.setSelection(titles.indexOf(getTitleFor(camConfig.videoQuality)))
         }
+    }
+
+    // Offers Auto plus the common rates that the current camera advertises as an AE target range.
+    // 120 fps is only listed when the camera exposes it as a regular (non high-speed) range.
+    fun reloadFrameRates() {
+        val ranges = camConfig.camera?.cameraInfo?.supportedFrameRateRanges
+            ?: Collections.emptySet()
+
+        val choices = arrayListOf(0)
+        for (fps in listOf(24, 30, 60, 120)) {
+            if (ranges.any { it.lower <= fps && fps <= it.upper }) choices.add(fps)
+        }
+        fpsChoices = choices
+
+        val titles = choices.map {
+            if (it == 0) mActivity.getString(R.string.video_frame_rate_auto) else "$it fps"
+        }
+
+        vFpsAdapter = ArrayAdapter(mActivity, android.R.layout.simple_spinner_item, titles)
+        vFpsAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+
+        videoFrameRateSpinner.adapter = vFpsAdapter
+        // Selection without firing the listener: the stored value is already applied.
+        videoFrameRateSpinner.setSelection(
+            choices.indexOf(camConfig.videoFrameRate).coerceAtLeast(0), false
+        )
     }
 }
